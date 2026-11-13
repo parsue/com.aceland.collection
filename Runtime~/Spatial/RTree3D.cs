@@ -46,6 +46,12 @@ namespace AceLand.Collection.Spatial
         private Dictionary<T, Bounds> _entries;
         private IEqualityComparer<T> _comparer;
 
+        // Recycles Node objects and reuses working buffers so steady-state
+        // Insert/Remove churn stays allocation-free after warm-up.
+        private Stack<Node> _nodePool = new();
+        private List<Node> _pathBuffer = new();
+        private List<Node> _splitBuffer = new();
+
         private RTree3D(int maxEntries, IEqualityComparer<T> comparer)
         {
             _maxEntries = maxEntries;
@@ -87,7 +93,11 @@ namespace AceLand.Collection.Spatial
             if (_entries.ContainsKey(item)) return false;
 
             _entries[item] = bounds;
-            var entry = new Node { Bounds = bounds, Leaf = true, Item = item, HasItem = true };
+            var entry = RentNode();
+            entry.Bounds = bounds;
+            entry.Leaf = true;
+            entry.Item = item;
+            entry.HasItem = true;
             InsertEntry(entry);
             return true;
         }
@@ -187,24 +197,69 @@ namespace AceLand.Collection.Spatial
 
         private void InitStorage()
         {
-            _root = new Node { Leaf = true };
+            if (_root != null) ReturnTree(_root);
+            _root = RentNode();
+            _root.Leaf = true;
             _entries = new Dictionary<T, Bounds>(_comparer);
         }
 
         private void RebuildFromEntries()
         {
             var snapshot = _entries;
-            _root = new Node { Leaf = true };
+            ReturnTree(_root);
+            _root = RentNode();
+            _root.Leaf = true;
             foreach (var pair in snapshot)
-                InsertEntry(new Node
-                {
-                    Bounds = pair.Value, Leaf = true, Item = pair.Key, HasItem = true
-                });
+            {
+                var entry = RentNode();
+                entry.Bounds = pair.Value;
+                entry.Leaf = true;
+                entry.Item = pair.Key;
+                entry.HasItem = true;
+                InsertEntry(entry);
+            }
+        }
+
+        // Borrows a reset Node from the pool, or allocates one when exhausted.
+        private Node RentNode()
+        {
+            var node = _nodePool.Count > 0 ? _nodePool.Pop() : new Node();
+            // Pre-size the child list so a recycled entry node promoted to an
+            // internal node never reallocates its backing array. Setting the
+            // capacity when it already meets the target is a no-op (no GC),
+            // so steady-state churn stays allocation-free after warm-up.
+            var targetCapacity = _maxEntries + 1;
+            if (node.Children.Capacity < targetCapacity)
+                node.Children.Capacity = targetCapacity;
+            node.Children.Clear();
+            node.Leaf = false;
+            node.Item = default;
+            node.HasItem = false;
+            return node;
+        }
+
+        // Returns a single node (children already detached) to the pool.
+        private void ReturnNode(Node node)
+        {
+            node.Children.Clear();
+            node.Item = default;
+            node.HasItem = false;
+            _nodePool.Push(node);
+        }
+
+        // Recursively returns an entire subtree to the pool for reuse.
+        private void ReturnTree(Node node)
+        {
+            var children = node.Children;
+            for (var i = 0; i < children.Count; i++)
+                ReturnTree(children[i]);
+            ReturnNode(node);
         }
 
         private void InsertEntry(Node entry)
         {
-            var path = new List<Node>();
+            var path = _pathBuffer;
+            path.Clear();
             var node = _root;
             path.Add(node);
             while (!node.Leaf)
@@ -228,7 +283,8 @@ namespace AceLand.Collection.Spatial
                 var split = SplitNode(current);
                 if (level == 0)
                 {
-                    var newRoot = new Node { Leaf = false };
+                    var newRoot = RentNode();
+                    newRoot.Leaf = false;
                     newRoot.Children.Add(current);
                     newRoot.Children.Add(split);
                     AdjustBounds(current);
@@ -275,11 +331,14 @@ namespace AceLand.Collection.Spatial
             PickSeeds(items, out var iA, out var iB);
 
             var groupA = node;
-            var groupB = new Node { Leaf = node.Leaf };
+            var groupB = RentNode();
+            groupB.Leaf = node.Leaf;
 
             var seedA = items[iA];
             var seedB = items[iB];
-            var remaining = new List<Node>(items);
+            var remaining = _splitBuffer;
+            remaining.Clear();
+            remaining.AddRange(items);
             if (iA > iB) { remaining.RemoveAt(iA); remaining.RemoveAt(iB); }
             else { remaining.RemoveAt(iB); remaining.RemoveAt(iA); }
 
@@ -411,6 +470,9 @@ namespace AceLand.Collection.Spatial
             if (_maxEntries < 4) _maxEntries = DefaultMaxEntries;
             _minEntries = Mathf.Max(2, _maxEntries / 2);
             _comparer ??= EqualityComparer<T>.Default;
+            _nodePool ??= new Stack<Node>();
+            _pathBuffer ??= new List<Node>();
+            _splitBuffer ??= new List<Node>();
             InitStorage();
             for (var i = 0; i < items.Count; i++)
                 Insert(items[i].Bounds, items[i].Item);

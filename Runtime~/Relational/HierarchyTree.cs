@@ -35,6 +35,10 @@ namespace AceLand.Collection.Relational
         private List<T> _roots = new();
         private IEqualityComparer<T> _comparer;
 
+        // Reusable traversal scratch buffers for the zero-GC buffer overloads.
+        private Stack<T> _frontierStack;
+        private Queue<T> _frontierQueue;
+
         private HierarchyTree(IEqualityComparer<T> comparer)
         {
             _comparer = comparer ?? EqualityComparer<T>.Default;
@@ -49,6 +53,8 @@ namespace AceLand.Collection.Relational
             _comparer ??= EqualityComparer<T>.Default;
             _nodes ??= new Dictionary<T, Node>(_comparer);
             _roots ??= new List<T>();
+            _frontierStack ??= new Stack<T>();
+            _frontierQueue ??= new Queue<T>();
         }
 
         /// <summary>Creates a tree using the default node comparer.</summary>
@@ -273,6 +279,103 @@ namespace AceLand.Collection.Relational
             {
                 var current = queue.Dequeue();
                 yield return current;
+
+                if (_nodes.TryGetValue(current, out var n))
+                    foreach (var child in n.Children)
+                        queue.Enqueue(child);
+            }
+        }
+
+        /// <summary>
+        /// Zero-GC descendants query. Fills <paramref name="results"/> in DFS
+        /// pre-order (excluding <paramref name="node"/> itself). The list is cleared
+        /// first; the internal frontier buffer is reused so steady-state calls
+        /// allocate no garbage.
+        /// </summary>
+        public void Descendants(T node, List<T> results)
+        {
+            CollectionError.RequireNotNull(results, nameof(results));
+            EnsureInitialized();
+            results.Clear();
+            if (!_nodes.ContainsKey(node))
+                return;
+
+            var stack = _frontierStack;
+            stack.Clear();
+            PushChildrenReversed(node, stack);
+
+            while (stack.Count > 0)
+            {
+                var current = stack.Pop();
+                results.Add(current);
+                PushChildrenReversed(current, stack);
+            }
+        }
+
+        /// <summary>
+        /// Zero-GC DFS pre-order over the whole forest (or a single subtree when
+        /// <paramref name="hasStart"/> is true). Fills <paramref name="results"/>,
+        /// which is cleared first; the internal frontier buffer is reused so
+        /// steady-state calls allocate no garbage.
+        /// </summary>
+        public void DepthFirst(List<T> results, T from = default, bool hasStart = false)
+        {
+            CollectionError.RequireNotNull(results, nameof(results));
+            EnsureInitialized();
+            results.Clear();
+
+            var stack = _frontierStack;
+            stack.Clear();
+
+            if (hasStart)
+            {
+                if (_nodes.ContainsKey(from)) stack.Push(from);
+            }
+            else
+            {
+                // Push roots in reverse so the first root is explored first.
+                for (var i = _roots.Count - 1; i >= 0; i--)
+                    stack.Push(_roots[i]);
+            }
+
+            while (stack.Count > 0)
+            {
+                var current = stack.Pop();
+                if (!_nodes.ContainsKey(current)) continue;
+                results.Add(current);
+                PushChildrenReversed(current, stack);
+            }
+        }
+
+        /// <summary>
+        /// Zero-GC BFS over the whole forest (or a single subtree when
+        /// <paramref name="hasStart"/> is true). Fills <paramref name="results"/>,
+        /// which is cleared first; the internal frontier buffer is reused so
+        /// steady-state calls allocate no garbage.
+        /// </summary>
+        public void BreadthFirst(List<T> results, T from = default, bool hasStart = false)
+        {
+            CollectionError.RequireNotNull(results, nameof(results));
+            EnsureInitialized();
+            results.Clear();
+
+            var queue = _frontierQueue;
+            queue.Clear();
+
+            if (hasStart)
+            {
+                if (_nodes.ContainsKey(from)) queue.Enqueue(from);
+            }
+            else
+            {
+                foreach (var root in _roots)
+                    queue.Enqueue(root);
+            }
+
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                results.Add(current);
 
                 if (_nodes.TryGetValue(current, out var n))
                     foreach (var child in n.Children)

@@ -42,6 +42,9 @@ namespace AceLand.Collection.Spatial
         private int _root;
         private bool _dirty;
 
+        // Reused across FindKNearest calls so the k-NN query stays zero-GC.
+        private List<(float sqr, int point)> _knnHeap = new();
+
         private KdTree2D(IEqualityComparer<T> comparer)
         {
             _comparer = comparer ?? EqualityComparer<T>.Default;
@@ -155,9 +158,10 @@ namespace AceLand.Collection.Spatial
 
             EnsureBuilt();
             // Max-heap keyed by squared distance so the farthest of the kept set is on top.
-            var heap = new List<(float sqr, int point)>(count);
+            var heap = _knnHeap;
+            heap.Clear();
             KNearest(_root, target, 0, count, heap);
-            heap.Sort((a, b) => a.sqr.CompareTo(b.sqr));
+            heap.Sort(static (a, b) => a.sqr.CompareTo(b.sqr));
             foreach (var (_, point) in heap)
                 results.Add(_itemList[_nodes[point].Point]);
         }
@@ -400,6 +404,7 @@ namespace AceLand.Collection.Spatial
         protected override void ReadSerializedItems(IReadOnlyList<SpatialItem2D<T>> items)
         {
             _comparer ??= EqualityComparer<T>.Default;
+            _knnHeap ??= new List<(float sqr, int point)>();
             InitStorage();
             for (var i = 0; i < items.Count; i++)
                 Insert(items[i].Position, items[i].Item);

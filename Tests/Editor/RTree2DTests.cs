@@ -3,6 +3,8 @@ using AceLand.Collection.Core;
 using AceLand.Collection.Spatial;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools.Constraints;
+using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace AceLand.Collection.Tests
 {
@@ -110,6 +112,32 @@ namespace AceLand.Collection.Tests
             tree.Insert(new Rect(5f, 5f, 2f, 2f), 2);
             tree.Clear();
             Assert.AreEqual(0, tree.Count);
+        }
+
+        [Test]
+        public void InsertRemove_Churn_IsAllocationFreeAfterWarmUp()
+        {
+            var tree = RTree2D<int>.Create(4);
+
+            // The measured churn body, captured once so the closure itself is
+            // not allocated during the measured phase.
+            void Churn()
+            {
+                for (var i = 0; i < 64; i++)
+                    tree.Insert(new Rect(i, i, 1f, 1f), i);
+                for (var i = 0; i < 64; i++)
+                    tree.Remove(i);
+            }
+
+            // Warm up over several rounds so the node pool and every child-list
+            // capacity are fully saturated and the exact code path is
+            // JIT-compiled before measuring. A single round can leave one-time
+            // growth / JIT work inside the measured phase, which made this
+            // assertion intermittently fail.
+            for (var round = 0; round < 8; round++)
+                Churn();
+
+            Assert.That(Churn, Is.Not.AllocatingGCMemory());
         }
     }
 }

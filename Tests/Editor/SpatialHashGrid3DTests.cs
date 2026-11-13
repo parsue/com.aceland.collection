@@ -3,6 +3,8 @@ using AceLand.Collection.Core;
 using AceLand.Collection.Spatial;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools.Constraints;
+using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace AceLand.Collection.Tests
 {
@@ -66,6 +68,28 @@ namespace AceLand.Collection.Tests
             grid.Insert(Vector3.zero, 1);
             Assert.IsTrue(grid.Remove(1));
             Assert.IsFalse(grid.Remove(1));
+        }
+
+        [Test]
+        public void Move_AcrossCells_IsAllocationFreeAfterWarmUp()
+        {
+            var grid = SpatialHashGrid3D<int>.Create(1f);
+            for (var i = 0; i < 64; i++)
+                grid.Insert(new Vector3(i, 0f, 0f), i);
+
+            // Warm up the bucket pool so steady-state churn reuses buckets
+            // instead of allocating fresh List<T> instances.
+            for (var i = 0; i < 64; i++)
+                grid.Move(i, new Vector3(i, 1f, 0f));
+
+            Assert.That(() =>
+            {
+                for (var i = 0; i < 64; i++)
+                {
+                    grid.Move(i, new Vector3(i, 0f, 0f));
+                    grid.Move(i, new Vector3(i, 1f, 0f));
+                }
+            }, Is.Not.AllocatingGCMemory());
         }
     }
 }

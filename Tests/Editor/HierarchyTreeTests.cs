@@ -1,7 +1,10 @@
+using System.Collections.Generic;
 using System.Linq;
 using AceLand.Collection.Core;
 using AceLand.Collection.Relational;
 using NUnit.Framework;
+using UnityEngine.TestTools.Constraints;
+using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace AceLand.Collection.Tests
 {
@@ -179,6 +182,32 @@ namespace AceLand.Collection.Tests
 
             Assert.AreEqual(0, tree.Count);
             CollectionAssert.IsEmpty(tree.Roots);
+        }
+
+        [Test]
+        public void TraversalBuffers_AreAllocationFreeAfterWarmUp()
+        {
+            var tree = HierarchyTree<int>.Create();
+            tree.AddRoot(0);
+            for (var i = 1; i < 64; i++)
+                tree.AddChild(i - 1, i);
+
+            var results = new List<int>(64);
+
+            // Warm up to let the reusable stack/queue buffers reach steady state.
+            tree.DepthFirst(results);
+            tree.BreadthFirst(results);
+            tree.Descendants(0, results);
+
+            Assert.That(() =>
+            {
+                for (var i = 0; i < 16; i++)
+                {
+                    tree.DepthFirst(results);
+                    tree.BreadthFirst(results);
+                    tree.Descendants(0, results);
+                }
+            }, Is.Not.AllocatingGCMemory());
         }
     }
 }

@@ -34,6 +34,12 @@ namespace AceLand.Collection.Spatial
         private Dictionary<T, Vector2> _positions;
         private IEqualityComparer<T> _comparer;
 
+        // Pool of emptied buckets reused across cell churn (e.g. Move crossing a
+        // cell boundary) so the hot path allocates no new List<T>. Unbounded.
+        // Not readonly: Unity deserialization bypasses field initializers, so the
+        // serialization path re-creates it.
+        private Stack<List<T>> _bucketPool = new();
+
         private SpatialHashGrid2D(float cellSize, IEqualityComparer<T> comparer)
         {
             _cellSize = cellSize;
@@ -196,6 +202,8 @@ namespace AceLand.Collection.Spatial
         /// <summary>Removes all items, keeping the cell size.</summary>
         public void Clear()
         {
+            foreach (var pair in _cells)
+                ReturnBucket(pair.Value);
             _cells.Clear();
             _positions.Clear();
         }
@@ -233,7 +241,7 @@ namespace AceLand.Collection.Spatial
         {
             if (!_cells.TryGetValue(key, out var bucket))
             {
-                bucket = new List<T>();
+                bucket = RentBucket();
                 _cells[key] = bucket;
             }
 
@@ -251,13 +259,29 @@ namespace AceLand.Collection.Spatial
                 break;
             }
 
-            if (bucket.Count == 0)
-                _cells.Remove(key);
+            if (bucket.Count != 0) return;
+
+            _cells.Remove(key);
+            ReturnBucket(bucket);
+        }
+
+        // Borrows an empty bucket from the pool, or allocates one when the pool
+        // is exhausted. Pooled buckets are always returned already cleared.
+        private List<T> RentBucket() =>
+            _bucketPool.Count > 0 ? _bucketPool.Pop() : new List<T>();
+
+        // Clears and returns a bucket to the pool for later reuse.
+        private void ReturnBucket(List<T> bucket)
+        {
+            bucket.Clear();
+            _bucketPool.Push(bucket);
         }
 
         private void Rebuild()
         {
             var snapshot = _positions;
+            foreach (var pair in _cells)
+                ReturnBucket(pair.Value);
             _positions = new Dictionary<T, Vector2>(_comparer);
             _cells = new Dictionary<long, List<T>>();
             foreach (var pair in snapshot)
@@ -280,6 +304,7 @@ namespace AceLand.Collection.Spatial
         {
             if (_cellSize <= 0f) _cellSize = 1f;
             _comparer ??= EqualityComparer<T>.Default;
+            _bucketPool ??= new Stack<List<T>>();
             _cells = new Dictionary<long, List<T>>();
             _positions = new Dictionary<T, Vector2>(_comparer);
 

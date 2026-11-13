@@ -3,6 +3,8 @@ using System.Linq;
 using AceLand.Collection.Core;
 using AceLand.Collection.Relational;
 using NUnit.Framework;
+using UnityEngine.TestTools.Constraints;
+using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace AceLand.Collection.Tests
 {
@@ -148,6 +150,29 @@ namespace AceLand.Collection.Tests
             g.Clear();
             Assert.AreEqual(0, g.NodeCount);
             Assert.AreEqual(0, g.EdgeCount);
+        }
+
+        [Test]
+        public void TraversalBuffers_AreAllocationFreeAfterWarmUp()
+        {
+            var g = Graph<int, int>.CreateDirected();
+            for (var i = 0; i < 63; i++)
+                g.AddEdge(i, i + 1);
+
+            var results = new List<int>(64);
+
+            // Warm up to let the reusable visited/frontier buffers reach steady state.
+            g.BreadthFirst(0, results);
+            g.DepthFirst(0, results);
+
+            Assert.That(() =>
+            {
+                for (var i = 0; i < 16; i++)
+                {
+                    g.BreadthFirst(0, results);
+                    g.DepthFirst(0, results);
+                }
+            }, Is.Not.AllocatingGCMemory());
         }
     }
 }

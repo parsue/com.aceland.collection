@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [1.0.3] - 2026-11-13
+### Changed
+- **`MultiMap<TKey,TValue>` now pools its per-key value buckets, eliminating steady-state GC.** Previously each `Add` to a new key allocated a fresh `List<TValue>`, and `Remove` / `RemoveKey` / `Clear` simply dropped the emptied list as garbage — so continuous add/remove churn produced a constant allocation stream. Emptied buckets are now cleared and returned to an internal free list and reused by subsequent key creations, so after a brief warm-up the add/remove hot path allocates **zero GC**. The pool is lazily re-created on the Unity deserialization path. Public API and serialization round-tripping are unchanged.
+- **`RTree2D/3D<T>` now pools its internal nodes and reuses the insert path / split scratch buffers.** `Insert` / `Remove` previously allocated new `Node` objects and transient `List` buffers for tree descent and node splitting on every structural change. Nodes are now rented from and returned to an internal pool, and the descent path / split work lists are reusable fields, so after warm-up repeated `Insert` + `Remove` churn allocates **zero GC**. Query results, public API, and serialization are unchanged.
+- **`KdTree2D/3D<T>.FindKNearest` now reuses its internal working heap.** The k-nearest search previously allocated a fresh heap list on every call; it now reuses a persistent working buffer, so the caller-supplied buffer overload `FindKNearest(target, count, List<T> results)` allocates **zero GC** after warm-up. The existing `out List<T>` overload is unchanged.
+
+### Added
+- **Zero-allocation traversal overloads for `Graph<TNode,TEdge>`.** New `BreadthFirst(start, List<TNode> results)` and `DepthFirst(start, List<TNode> results)` overloads fill a caller-supplied buffer using reusable internal visited/frontier structures instead of allocating an iterator state machine and fresh visited/queue/stack per call — allocating **zero GC** after warm-up. The existing `IEnumerable<TNode>` iterator overloads are retained unchanged.
+- **Zero-allocation traversal overloads for `HierarchyTree<T>`.** New `Descendants(node, List<T> results)`, `DepthFirst(List<T> results, from, hasStart)` and `BreadthFirst(List<T> results, from, hasStart)` overloads fill a caller-supplied buffer using reusable internal stack/queue structures — allocating **zero GC** after warm-up. The existing `IEnumerable<T>` iterator overloads are retained unchanged.
+
+## [1.0.2] - 2026-11-13
+### Changed
+- **`SpatialHashGrid2D/3D<T>` cell buckets are now pooled, eliminating steady-state GC.** Previously, when an item moved across a cell boundary the vacated cell's backing `List<T>` was dropped (via `_cells.Remove`) and the destination cell allocated a brand-new `List<T>` — so continuous `Move` churn produced a constant stream of garbage. Emptied buckets are now cleared and returned to an internal unbounded free list (`Stack<List<T>>`) and reused by subsequent cell creations, so after a brief warm-up the `Move` hot path allocates **zero GC**. `Clear()` and the internal rebuild path also recycle their buckets back into the pool. The pool is lazily re-created on the Unity deserialization path (which bypasses field initializers). Public API, query results, and serialization round-tripping are unchanged.
+
 ## [1.0.1] - 2026-10-15
 ### Fixed
 - Benchmark Window cannot open script issue

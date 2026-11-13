@@ -47,6 +47,11 @@ namespace AceLand.Collection.Relational
         private IEqualityComparer<TNode> _comparer;
         private int _edgeCount;
 
+        // Reusable traversal scratch buffers for the zero-GC buffer overloads.
+        private HashSet<TNode> _visitedBuffer;
+        private Queue<TNode> _frontierQueue;
+        private Stack<TNode> _frontierStack;
+
         // Unity instantiates a [SerializeField] Graph by allocating an
         // uninitialized object, bypassing the private constructor. Guard the
         // serialization callbacks so _adjacency / _comparer are always valid.
@@ -54,6 +59,9 @@ namespace AceLand.Collection.Relational
         {
             _comparer ??= EqualityComparer<TNode>.Default;
             _adjacency ??= new Dictionary<TNode, List<Edge>>(_comparer);
+            _visitedBuffer ??= new HashSet<TNode>(_comparer);
+            _frontierQueue ??= new Queue<TNode>();
+            _frontierStack ??= new Stack<TNode>();
         }
 
         private Graph(bool directed, IEqualityComparer<TNode> comparer)
@@ -274,6 +282,75 @@ namespace AceLand.Collection.Relational
                 var node = stack.Pop();
                 if (!visited.Add(node)) continue;
                 yield return node;
+
+                var edges = _adjacency[node];
+                // Push in reverse so the first edge is explored first.
+                for (var i = edges.Count - 1; i >= 0; i--)
+                    stack.Push(edges[i].Target);
+            }
+        }
+
+        /// <summary>
+        /// Zero-GC breadth-first traversal. Fills <paramref name="results"/> with
+        /// each reachable node once in BFS order. The list is cleared first; the
+        /// internal visited/frontier buffers are reused across calls so steady-state
+        /// invocations allocate no garbage.
+        /// </summary>
+        public void BreadthFirst(TNode start, List<TNode> results)
+        {
+            CollectionError.RequireNotNull(results, nameof(results));
+            EnsureInitialized();
+            results.Clear();
+            if (!_adjacency.ContainsKey(start))
+                return;
+
+            var visited = _visitedBuffer;
+            var queue = _frontierQueue;
+            visited.Clear();
+            queue.Clear();
+
+            visited.Add(start);
+            queue.Enqueue(start);
+
+            while (queue.Count > 0)
+            {
+                var node = queue.Dequeue();
+                results.Add(node);
+
+                foreach (var edge in _adjacency[node])
+                {
+                    if (!visited.Add(edge.Target)) continue;
+                    queue.Enqueue(edge.Target);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Zero-GC depth-first traversal. Fills <paramref name="results"/> with
+        /// each reachable node once in pre-order. The list is cleared first; the
+        /// internal visited/frontier buffers are reused across calls so steady-state
+        /// invocations allocate no garbage.
+        /// </summary>
+        public void DepthFirst(TNode start, List<TNode> results)
+        {
+            CollectionError.RequireNotNull(results, nameof(results));
+            EnsureInitialized();
+            results.Clear();
+            if (!_adjacency.ContainsKey(start))
+                return;
+
+            var visited = _visitedBuffer;
+            var stack = _frontierStack;
+            visited.Clear();
+            stack.Clear();
+
+            stack.Push(start);
+
+            while (stack.Count > 0)
+            {
+                var node = stack.Pop();
+                if (!visited.Add(node)) continue;
+                results.Add(node);
 
                 var edges = _adjacency[node];
                 // Push in reverse so the first edge is explored first.

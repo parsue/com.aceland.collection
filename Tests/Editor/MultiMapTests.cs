@@ -1,6 +1,8 @@
 using AceLand.Collection;
 using AceLand.Collection.Core;
 using NUnit.Framework;
+using UnityEngine.TestTools.Constraints;
+using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace AceLand.Collection.Tests
 {
@@ -125,6 +127,32 @@ namespace AceLand.Collection.Tests
 
             Assert.AreEqual(0, map.KeyCount);
             Assert.AreEqual(0, map.Count);
+        }
+
+        [Test]
+        public void AddRemove_Churn_IsAllocationFreeAfterWarmUp()
+        {
+            var map = MultiMap<int, string>.Create();
+
+            // The measured churn body, captured once so the closure itself is
+            // not allocated during the measured phase.
+            void Churn()
+            {
+                for (var i = 0; i < 64; i++)
+                {
+                    map.Add(i, "x");
+                    map.Remove(i, "x");
+                }
+            }
+
+            // Warm up over several rounds so the bucket pool is fully saturated
+            // and the exact code path is JIT-compiled before measuring. A single
+            // round can leave one-time growth / JIT work to land inside the
+            // measured phase, which made this assertion intermittently fail.
+            for (var round = 0; round < 8; round++)
+                Churn();
+
+            Assert.That(Churn, Is.Not.AllocatingGCMemory());
         }
     }
 }

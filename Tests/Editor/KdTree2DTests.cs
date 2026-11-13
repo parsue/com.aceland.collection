@@ -3,6 +3,8 @@ using AceLand.Collection.Core;
 using AceLand.Collection.Spatial;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools.Constraints;
+using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace AceLand.Collection.Tests
 {
@@ -91,6 +93,27 @@ namespace AceLand.Collection.Tests
             tree.Clear();
             Assert.AreEqual(0, tree.Count);
             Assert.IsFalse(tree.TryFindNearest(Vector2.zero, out _));
+        }
+
+        [Test]
+        public void FindKNearest_Buffer_IsAllocationFreeAfterWarmUp()
+        {
+            var tree = KdTree2D<int>.Create();
+            for (var i = 0; i < 64; i++)
+                tree.Insert(new Vector2(i, i), i);
+
+            var results = new List<int>(16);
+            var target = new Vector2(32f, 32f);
+
+            // Warm up to build the tree and let the working heap reach steady state.
+            tree.FindKNearest(target, 8, results);
+            tree.FindKNearest(target, 8, results);
+
+            Assert.That(() =>
+            {
+                for (var i = 0; i < 64; i++)
+                    tree.FindKNearest(target, 8, results);
+            }, Is.Not.AllocatingGCMemory());
         }
     }
 }

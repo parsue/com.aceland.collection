@@ -31,6 +31,9 @@ namespace AceLand.Collection
         private IEqualityComparer<TValue> _valueComparer;
         private int _count;
 
+        // Recycles per-key value lists so repeated key churn stays zero-GC.
+        private Stack<List<TValue>> _bucketPool = new();
+
         private MultiMap(
             bool allowDuplicateValues,
             IEqualityComparer<TKey> keyComparer,
@@ -85,7 +88,7 @@ namespace AceLand.Collection
         {
             if (!_map.TryGetValue(key, out var list))
             {
-                list = new List<TValue>();
+                list = RentBucket();
                 _map[key] = list;
             }
 
@@ -138,7 +141,10 @@ namespace AceLand.Collection
             list.RemoveAt(index);
             _count--;
             if (list.Count == 0)
+            {
                 _map.Remove(key);
+                ReturnBucket(list);
+            }
             return true;
         }
 
@@ -150,12 +156,15 @@ namespace AceLand.Collection
 
             _count -= list.Count;
             _map.Remove(key);
+            ReturnBucket(list);
             return true;
         }
 
         /// <summary>Removes all keys and values.</summary>
         public void Clear()
         {
+            foreach (var pair in _map)
+                ReturnBucket(pair.Value);
             _map.Clear();
             _count = 0;
         }
@@ -188,6 +197,18 @@ namespace AceLand.Collection
             return -1;
         }
 
+        // Borrows an empty value list from the pool, or allocates one when the
+        // pool is exhausted. Pooled lists are always returned already cleared.
+        private List<TValue> RentBucket() =>
+            _bucketPool.Count > 0 ? _bucketPool.Pop() : new List<TValue>();
+
+        // Clears and returns a value list to the pool for later reuse.
+        private void ReturnBucket(List<TValue> bucket)
+        {
+            bucket.Clear();
+            _bucketPool.Push(bucket);
+        }
+
         // ---- Serialization --------------------------------------------------
 
         protected override void WriteSerializedItems(List<PairElement<TKey, TValue>> buffer)
@@ -204,6 +225,7 @@ namespace AceLand.Collection
         {
             _keyComparer ??= EqualityComparer<TKey>.Default;
             _valueComparer ??= EqualityComparer<TValue>.Default;
+            _bucketPool ??= new Stack<List<TValue>>();
             _map = new Dictionary<TKey, List<TValue>>(_keyComparer);
             _count = 0;
 
